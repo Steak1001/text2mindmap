@@ -19,8 +19,8 @@ appFunctions = (function() {
 			const title = documentTitle.getTitle();
 			fileExport.saveFile(content, title, ".txt");
 			unsavedChanges.setHasChanges(false);
-			settings.setSetting("documentTitle", settings.getDefaultValue("documentTitle"));
-			settings.setSetting("documentContent", settings.getDefaultValue("documentContent"));
+			settings.setSetting("documentTitle", title);
+			settings.setSetting("documentContent", content);
 		},
 		fileRename() {
 			documentTitle.focus();

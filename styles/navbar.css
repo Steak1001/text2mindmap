@@ -49,6 +49,11 @@
 	min-width: 60px;
 }
 
+#copy-image-button,
+#dark-mode-toggle {
+	float: right;
+}
+
 .navbar-button > a {
 	padding: 0 12px;
 }

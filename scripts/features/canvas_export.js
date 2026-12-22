@@ -8,7 +8,20 @@
 		return document.querySelector('.document-title-input').value || 'mindmap';
 	}
 
+	function getThemedCanvas(source) {
+		const output = document.createElement('canvas');
+		output.width = source.width;
+		output.height = source.height;
+		const context = output.getContext('2d');
+		const background = getComputedStyle(document.getElementById('stageHolder')).backgroundColor;
+		context.fillStyle = background === 'rgba(0, 0, 0, 0)' ? '#ffffff' : background;
+		context.fillRect(0, 0, output.width, output.height);
+		context.drawImage(source, 0, 0);
+		return output;
+	}
+
 	const canvasExport = {
+		getThemedCanvas,
 		copyToClipboard() {
 			const canvas = getCanvasElement();
 			if (!canvas) {
@@ -16,17 +29,21 @@
 				return;
 			}
 
-			// Convert canvas to blob and copy to clipboard
-			canvas.toBlob(function(blob) {
+			if (!navigator.clipboard || !window.ClipboardItem) {
+				alert('Image copy requires clipboard access in a secure browser context.');
+				return;
+			}
+			getThemedCanvas(canvas).toBlob(function(blob) {
+				if (!blob) return;
 				const item = new ClipboardItem({ 'image/png': blob });
 				navigator.clipboard.write([item]).then(() => {
 					// Visual feedback
-					const button = document.getElementById('edit-copy-image');
+					const button = document.getElementById('copy-image-button');
 					if (button) {
-						const originalText = button.textContent;
-						button.textContent = '✓ Copied!';
+						const originalTitle = button.title;
+						button.title = 'Image copied';
 						setTimeout(() => {
-							button.textContent = originalText;
+							button.title = originalTitle;
 						}, 2000);
 					}
 				}).catch(err => {
@@ -42,8 +59,7 @@
 				return;
 			}
 
-			const pngDataUrl = canvas.toDataURL('image/png');
-			fileExport.saveFile(pngDataUrl, getTitle(), '.png');
+			getThemedCanvas(canvas).toBlob(blob => blob && fileExport.saveFile(blob, getTitle(), '.png', 'image/png'), 'image/png');
 		},
 
 		exportJPG(quality = 0.9) {
@@ -53,8 +69,7 @@
 				return;
 			}
 
-			const jpgDataUrl = canvas.toDataURL('image/jpeg', quality);
-			fileExport.saveFile(jpgDataUrl, getTitle(), '.jpg');
+			getThemedCanvas(canvas).toBlob(blob => blob && fileExport.saveFile(blob, getTitle(), '.jpg', 'image/jpeg'), 'image/jpeg', quality);
 		}
 	};
 
@@ -66,7 +81,7 @@
 		});
 
 		// Wire button clicks if they exist
-		$(document).on('click', '#edit-copy-image', function(e) {
+		$(document).on('click', '#copy-image-button', function(e) {
 			e.preventDefault();
 			canvasExport.copyToClipboard();
 		});

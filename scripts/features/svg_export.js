@@ -7,6 +7,7 @@
 			alert('Nothing to export yet — create a mind map first.');
 			return;
 		}
+		canvas = window.canvasExport.getThemedCanvas(canvas);
 		var dataURL = canvas.toDataURL('image/png');
 		var w = canvas.width, h = canvas.height;
 		var svgContent = [

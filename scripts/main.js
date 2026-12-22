@@ -7,7 +7,7 @@
         documentTitle.setTitle(settings.getSetting("documentTitle"));
 
         $(window).on("beforeunload", function(event) {
-            if (unsavedChanges.getHasChanges() && false) {
+            if (unsavedChanges.getHasChanges()) {
                 const message = "You have unsaved changes. Are you sure you want to leave without saving?";
                 if (event) { event.returnValue = message; }
                 return message;
@@ -32,17 +32,15 @@
 
         function updateMindMap() {
             const value = $("#textArea").val();
-            unsavedChanges.setHasChanges(value !== settings.getDefaultValue("documentContent"));
+            unsavedChanges.setHasChanges(true);
             settings.setSetting("documentContent", value);
             mindmap.render();
         }
 
+        editorInput.install($("#textArea")[0]);
+
         $('#textArea').on("input propertychange", updateMindMap);
         $('#textArea').on("keydown", function(e) {
-            let keyCode = e.keyCode || e.which;
-            if (keyCode == 9 || keyCode == 13) {
-                updateMindMap();
-            }
             unsavedChanges.setHasChanges(true);
         });
     });

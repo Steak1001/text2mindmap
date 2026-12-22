@@ -54,7 +54,7 @@
 		});
 
 		// Close button handler
-		$(document).on('click', '#close-keyboard-help, #keyboard-help-backdrop', function(e) {
+		$(document).on('click', '#close-keyboard-help, #close-keyboard-help-button, #keyboard-help-backdrop', function(e) {
 			if (this.id === 'keyboard-help-backdrop' || this.id === 'close-keyboard-help') {
 				closeHelpModal();
 			}

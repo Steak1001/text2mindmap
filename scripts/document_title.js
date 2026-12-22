@@ -56,10 +56,11 @@ documentTitle = (function() {
 		if (title === null || title === "") {
 			title = settings.getDefaultValue("documentTitle");
 		}
+		const changed = oldTitle !== undefined && oldTitle !== title;
 		$input.val(title);
 		oldTitle = title;
 		mirrorWidth($input, $mirror);
-		unsavedChanges.setHasChanges(true);
+		if (changed) unsavedChanges.setHasChanges(true);
 		settings.setSetting("documentTitle", title);
 	}
 

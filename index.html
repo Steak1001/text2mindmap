@@ -7,8 +7,6 @@
 	<link rel="shortcut icon" type="image/png" href="Link1.png">
 
 	<link rel="stylesheet" href="styles/old/customstyles.css">
-	<link rel="stylesheet" href="styles/old/jquery-ui-1.10.3.custom.min.css">
-	<link rel="stylesheet" href="https://cdn.jsdelivr.net/jquery.minicolors/2.0.4/jquery.minicolors.css"/>
 	<script defer src="https://use.fontawesome.com/releases/v5.0.9/js/all.js" integrity="sha384-8iPTk2s/jMVj81dnzb/iFR2sdA7u06vHJyyLlAd4snFpCl/SnyUjRrbdJsw1pGIl" crossorigin="anonymous"></script>
 
     <link rel="stylesheet" href="styles/app.css?v=1.1">
@@ -21,13 +19,7 @@
 	<!-- New feature styles -->
 	<link rel="stylesheet" href="styles/features.css">
 	
-	<script src="https://ajax.googleapis.com/ajax/libs/jquery/1.9.1/jquery.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/jquery.minicolors/2.0.4/jquery.minicolors.js"></script>
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/d3/3.0.8/d3.min.js"></script>
-    <script src="scripts/old/kineticjs.js"></script>
-    <script src="scripts/old/jquery.cookie.min.js"></script>
-    <script src="scripts/old/difflib.js"></script>
-
+	<script src="https://ajax.googleapis.com/ajax/libs/jquery/3.7.1/jquery.min.js"></script>
 	<script type="text/javascript">
         var viewcode = "";
         var admincode = "";
@@ -39,7 +31,8 @@
         var userid = "";
         var user = "";
     </script>
-    <script src="scripts/old/mindmap.min.js"></script>
+	<script src="scripts/parser.js"></script>
+	<script src="scripts/renderer.js"></script>
     
     <script src="scripts/unsaved_changes.js"></script>
     <script src="scripts/settings.js"></script>
@@ -51,6 +44,7 @@
     <script src="scripts/modal.js"></script>
     <script src="scripts/pane_resizer.js"></script>
     <script src="scripts/shortcuts.js"></script>
+    <script src="scripts/editor_input.js"></script>
     <script src="scripts/main.js"></script>
 	<!-- New feature scripts -->
 	<script src="scripts/features/undo_redo.js"></script>
@@ -99,7 +93,6 @@
 						<li class="dropdown-divider"></li>
 						<li><a href="#" id="edit-find-replace"><i class="fa fa-search fa-fw"></i>Find &amp; Replace...<span class="dropdown-shortcut">Ctrl+H</span></a></li>
 						<li class="dropdown-divider"></li>
-						<li><a href="#" id="edit-copy-image"><i class="fa fa-clipboard fa-fw"></i>Copy Image<span class="dropdown-shortcut">Ctrl+Shift+C</span></a></li>
 					</ul>
 				</li>
 				<li class="navbar-item navbar-button navbar-dropdown">
@@ -112,6 +105,9 @@
 					</ul>
 				</li>
 				<!-- Dark mode toggle -->
+				<li class="navbar-item navbar-button" id="copy-image-button" title="Copy image (Ctrl+Shift+C)">
+					<a href="#" aria-label="Copy mind map image"><i class="fa fa-clipboard fa-fw"></i></a>
+				</li>
 				<li class="navbar-item navbar-button" id="dark-mode-toggle" title="Toggle dark mode">
 					<a href="#"><i class="fa fa-moon fa-fw"></i></a>
 				</li>
@@ -228,6 +224,13 @@
 										<label for="lockAfterMoving">Freeze a node after it has been moved</label>
 									</div>
 								</div>
+				<div class="form-group">
+					<label class="control-label">Motion</label>
+					<div class="checkbox-control">
+						<input type="checkbox" id="mindmapMotion" checked>
+						<label for="mindmapMotion">Bouncy floating motion</label>
+					</div>
+				</div>
 								<div class="form-group">
 									<label class="control-label">Color mode</label>
 									<select id="coloringMode">

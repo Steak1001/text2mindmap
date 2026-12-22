@@ -10,3 +10,32 @@
 	height: 100%;
 	display: flex;
 }
+
+#stageHolder {
+	width: 100%;
+	height: 100%;
+	min-width: 0;
+	min-height: 0;
+	overflow: hidden;
+}
+
+#stageHolder canvas {
+	display: block;
+	touch-action: none;
+	cursor: move;
+}
+
+.renderer-color-row {
+	display: flex;
+	align-items: center;
+	gap: 0.6rem;
+	margin: 0.35rem 0;
+}
+
+.renderer-color-row input {
+	width: 2rem;
+	height: 2rem;
+	padding: 0;
+	border: 0;
+	background: transparent;
+}

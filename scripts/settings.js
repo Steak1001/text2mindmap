@@ -14,7 +14,7 @@ settings = (function() {
 	function getSetting(key) {
 		let setting;
 		try { setting = JSON.parse(localStorage.getItem(prefix + key)); } catch(e) {}
-		if (!setting || setting == "") {
+		if (setting === undefined || setting === null) {
 			setting = getDefaultValue(key);
 			setSetting(key, setting);
 		}
@@ -22,7 +22,6 @@ settings = (function() {
 	}
 
 	function setSetting(key, value) {
-		if (!value) value = getDefaultValue(key);
 		try { localStorage.setItem(prefix + key, JSON.stringify(value)); } catch(e) {
 			console.error('Error saving setting. Key: ' + key);
 		}

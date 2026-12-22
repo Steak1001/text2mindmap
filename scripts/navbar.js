@@ -20,6 +20,8 @@ navbar = (function() {
 			"file-save": appFunctions.fileSave,
 			"file-rename": appFunctions.fileRename,
 			"file-preferences": appFunctions.filePreferences,
+			"mindmap-lock-all": function() { mindmap.lockAll(); },
+			"mindmap-unlock-all": function() { mindmap.unlockAll(); },
 			// New feature hooks
 			"file-save-svg": function() {
 				if (typeof exportSVGFeature !== 'undefined') exportSVGFeature();
