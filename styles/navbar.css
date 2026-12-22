@@ -9,6 +9,8 @@
 }
 
 .navbar > ul {
+	display: flex;
+	align-items: stretch;
 	padding: 0;
 	margin: 0;
 	list-style: none;
@@ -16,8 +18,14 @@
 }
 
 .navbar-item {
-	float: left;
+	float: none;
 	height: 100%;
+	flex: 0 0 auto;
+}
+
+.navbar > ul > .navbar-item:first-child {
+	flex: 0 0 auto;
+	min-width: 120px;
 }
 
 .navbar-icon {
@@ -51,7 +59,23 @@
 
 #copy-image-button,
 #dark-mode-toggle {
-	float: right;
+	order: 10;
+}
+
+#copy-image-button {
+	margin-left: auto;
+}
+
+#dark-mode-toggle {
+	order: 11;
+}
+
+.navbar-icon {
+	order: 12;
+}
+
+.navbar-text {
+	order: 13;
 }
 
 .navbar-button > a {

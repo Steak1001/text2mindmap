@@ -1,7 +1,7 @@
 // Lightweight Canvas 2D mind map renderer. No force simulation or canvas framework.
 (function() {
 	const palette = ['#3f3a3a', '#2365ba', '#16a85a', '#db482b', '#d58a12', '#365c8e', '#31975a', '#c2583f', '#9d793f', '#777777'];
-	const state = { canvas: null, ctx: null, nodes: [], links: [], width: 0, height: 0, zoom: 1, panX: 0, panY: 0, pointer: null, preferences: null, frame: 0, settleUntil: 0, lastTick: 0 };
+	const state = { canvas: null, ctx: null, nodes: [], links: [], width: 0, height: 0, zoom: 1, panX: 0, panY: 0, pointer: null, preferences: null, frame: 0, settleUntil: 0, lastTick: 0, hasFitted: false, userAdjustedView: false };
 	const savedPositions = new Map();
 	const keyFor = node => `line:${node.lineIndex}`;
 
@@ -74,10 +74,19 @@
 				const span = (end - start) * child.leaves / node.leaves;
 				place(child, cursor, cursor + span);
 				cursor += span;
-				state.links.push({ source: node, target: child, label: child.linkLabel });
+				state.links.push({
+					source: node,
+					target: child,
+					label: child.linkLabel,
+					restLength: Math.hypot(child.targetX - node.targetX, child.targetY - node.targetY)
+				});
 			});
 		};
 		place(tree.root, -Math.PI, Math.PI);
+	}
+
+	function isMotionActive() {
+		return state.preferences.motionEnabled && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 	}
 
 	function startMotion(previousNodes) {
@@ -88,7 +97,7 @@
 			return;
 		}
 		const now = performance.now();
-		const reducedMotion = !state.preferences.motionEnabled || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+		const reducedMotion = !isMotionActive();
 		state.nodes.forEach(node => {
 			const previous = previousNodes.get(keyFor(node));
 			if (previous) {
@@ -119,17 +128,33 @@
 
 	function animate(now) {
 		state.frame = 0;
-		const reducedMotion = !state.preferences.motionEnabled || (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+		const reducedMotion = !isMotionActive();
 		const delta = Math.min(2, Math.max(0.25, (now - (state.lastTick || now)) / 16.67));
 		state.lastTick = now;
 		let energy = 0;
 		if (now < state.settleUntil && !reducedMotion) {
 			state.nodes.forEach(node => {
-				if (node === state.pointer?.node || node.isPinned) return;
+				if (state.pointer?.draggingNodes?.has(node) || node.isPinned) return;
 				node.vx = (node.vx + (node.targetX - node.x) * 0.038 * delta) * Math.pow(0.79, delta);
 				node.vy = (node.vy + (node.targetY - node.y) * 0.038 * delta) * Math.pow(0.79, delta);
 				node.x += node.vx * delta;
 				node.y += node.vy * delta;
+			});
+			state.links.forEach(link => {
+				const dx = link.target.x - link.source.x;
+				const dy = link.target.y - link.source.y;
+				const distance = Math.hypot(dx, dy) || 1;
+				const force = (distance - link.restLength) * 0.012 * delta;
+				const forceX = dx / distance * force;
+				const forceY = dy / distance * force;
+				if (!link.source.isPinned && !state.pointer?.draggingNodes?.has(link.source)) {
+					link.source.vx += forceX;
+					link.source.vy += forceY;
+				}
+				if (!link.target.isPinned && !state.pointer?.draggingNodes?.has(link.target)) {
+					link.target.vx -= forceX;
+					link.target.vy -= forceY;
+				}
 			});
 			const cellSize = 280;
 			const maxDimension = state.nodes.reduce((max, node) => Math.max(max, node.width, node.height), 0);
@@ -155,8 +180,8 @@
 							if (overlapX > 0 && overlapY > 0) {
 								const forceX = Math.sign(dx || 1) * Math.min(0.8, overlapX * 0.012) * delta;
 								const forceY = Math.sign(dy || 1) * Math.min(0.8, overlapY * 0.012) * delta;
-								if (a.level && !a.isPinned) { a.vx -= forceX; a.vy -= forceY; }
-								if (b.level && !b.isPinned) { b.vx += forceX; b.vy += forceY; }
+								if (a.level && !a.isPinned && !state.pointer?.draggingNodes?.has(a)) { a.vx -= forceX; a.vy -= forceY; }
+								if (b.level && !b.isPinned && !state.pointer?.draggingNodes?.has(b)) { b.vx += forceX; b.vy += forceY; }
 							}
 						});
 					}
@@ -165,7 +190,7 @@
 		}
 		state.nodes.forEach(node => {
 			energy += Math.abs(node.vx || 0) + Math.abs(node.vy || 0);
-			if (state.pointer?.node === node) {
+			if (state.pointer?.draggingNodes?.has(node)) {
 				node.floatX = node.floatY = 0;
 				return;
 			}
@@ -236,9 +261,24 @@
 	function resize() {
 		if (!state.canvas) return;
 		const rect = state.canvas.parentElement.getBoundingClientRect();
+		const dimensionsChanged = rect.width !== state.width || rect.height !== state.height;
 		state.width = Math.max(1, rect.width);
 		state.height = Math.max(1, rect.height);
+		if (state.nodes.length && (!state.hasFitted || (dimensionsChanged && !state.userAdjustedView))) fitToView();
 		draw();
+	}
+
+	function fitToView() {
+		const left = Math.min(...state.nodes.map(node => node.targetX - node.width / 2));
+		const right = Math.max(...state.nodes.map(node => node.targetX + node.width / 2));
+		const top = Math.min(...state.nodes.map(node => node.targetY - node.height / 2));
+		const bottom = Math.max(...state.nodes.map(node => node.targetY + node.height / 2));
+		const contentWidth = Math.max(1, right - left);
+		const contentHeight = Math.max(1, bottom - top);
+		state.zoom = Math.max(0.3, Math.min(1.6, (state.width - 80) / contentWidth, (state.height - 80) / contentHeight));
+		state.panX = -(left + right) / 2 * state.zoom;
+		state.panY = -(top + bottom) / 2 * state.zoom;
+		state.hasFitted = true;
 	}
 
 	function worldPoint(event) {
@@ -263,6 +303,16 @@
 		return hit;
 	}
 
+	function collectSubtree(root) {
+		const result = [];
+		const visit = node => {
+			result.push(node);
+			node.children.forEach(visit);
+		};
+		if (root) visit(root);
+		return result;
+	}
+
 	function selectNode(node) {
 		const textarea = document.getElementById('textArea');
 		if (!textarea || !node) return;
@@ -278,8 +328,17 @@
 			const node = hitTest(point);
 			state.pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, panX: state.panX, panY: state.panY, node, moved: false };
 			if (node) {
-				state.pointer.offsetX = node.x + node.floatX - point.x;
-				state.pointer.offsetY = node.y + node.floatY - point.y;
+				state.pointer.startWorld = point;
+				state.pointer.dragNodes = collectSubtree(node);
+				state.pointer.staticMode = !isMotionActive();
+				state.pointer.draggingNodes = new Set(state.pointer.staticMode ? state.pointer.dragNodes : [node]);
+				state.pointer.positions = state.pointer.dragNodes.map(item => ({
+					node: item,
+					x: item.x,
+					y: item.y,
+					targetX: item.targetX,
+					targetY: item.targetY
+				}));
 			}
 			state.canvas.setPointerCapture(event.pointerId);
 			state.canvas.style.cursor = node ? 'grabbing' : 'grabbing';
@@ -290,15 +349,30 @@
 			if (Math.hypot(event.clientX - gesture.x, event.clientY - gesture.y) > 3) gesture.moved = true;
 			if (gesture.node) {
 				const point = worldPoint(event);
-				gesture.node.x = point.x + gesture.offsetX;
-				gesture.node.y = point.y + gesture.offsetY;
-				gesture.node.targetX = gesture.node.x;
-				gesture.node.targetY = gesture.node.y;
-				gesture.node.floatX = gesture.node.floatY = 0;
-				gesture.node.vx = gesture.node.vy = 0;
+				const deltaX = point.x - gesture.startWorld.x;
+				const deltaY = point.y - gesture.startWorld.y;
+				if (gesture.moved && !gesture.staticMode && !gesture.startedSpringDrag) {
+					gesture.startedSpringDrag = true;
+					gesture.dragNodes.slice(1).forEach(node => {
+						node.isPinned = false;
+						node.isFree = false;
+					});
+				}
+				gesture.positions.forEach(position => {
+					position.node.targetX = position.targetX + deltaX;
+					position.node.targetY = position.targetY + deltaY;
+					if (gesture.staticMode || position.node === gesture.node) {
+						position.node.x = position.x + deltaX;
+						position.node.y = position.y + deltaY;
+						position.node.floatX = position.node.floatY = 0;
+						position.node.vx = position.node.vy = 0;
+					}
+				});
+				state.settleUntil = performance.now() + 900;
 			} else {
 				state.panX = gesture.panX + event.clientX - gesture.x;
 				state.panY = gesture.panY + event.clientY - gesture.y;
+				if (gesture.moved) state.userAdjustedView = true;
 			}
 			draw();
 		});
@@ -307,12 +381,15 @@
 			if (!gesture || gesture.id !== event.pointerId) return;
 			if (!gesture.moved && gesture.node) selectNode(gesture.node);
 			if (gesture.node && gesture.moved) {
-				gesture.node.isFree = !state.preferences.lockAfterMoving;
-				gesture.node.isPinned = state.preferences.lockAfterMoving;
-				savedPositions.set(keyFor(gesture.node), {
-					x: gesture.node.x,
-					y: gesture.node.y,
-					locked: state.preferences.lockAfterMoving
+				gesture.dragNodes.forEach((node, index) => {
+					const shouldPin = gesture.staticMode ? state.preferences.lockAfterMoving : (index === 0 && state.preferences.lockAfterMoving);
+					node.isFree = !shouldPin;
+					node.isPinned = shouldPin;
+					savedPositions.set(keyFor(node), {
+						x: node.targetX,
+						y: node.targetY,
+						locked: shouldPin
+					});
 				});
 			}
 			state.pointer = null;
@@ -321,10 +398,10 @@
 		state.canvas.addEventListener('pointerup', finish);
 		state.canvas.addEventListener('pointercancel', finish);
 		state.canvas.addEventListener('wheel', event => {
-			if (!event.ctrlKey && !event.metaKey) return;
 			event.preventDefault();
 			const oldZoom = state.zoom;
 			state.zoom = Math.max(0.35, Math.min(3, oldZoom * (event.deltaY < 0 ? 1.1 : 0.9)));
+			state.userAdjustedView = true;
 			const rect = state.canvas.getBoundingClientRect();
 			const px = event.clientX - rect.left - state.width / 2;
 			const py = event.clientY - rect.top - state.height / 2;
@@ -360,6 +437,7 @@
 	}
 
 	function setZoom(value) {
+		state.userAdjustedView = true;
 		state.zoom = Math.max(0.35, Math.min(3, value));
 		draw();
 	}
@@ -421,6 +499,7 @@
 			state.links = [];
 			if (state.ctx) {
 				layout(state.tree);
+				if (!previousNodes.size && state.nodes.length) state.hasFitted = false;
 				startMotion(previousNodes);
 			}
 			resize();
