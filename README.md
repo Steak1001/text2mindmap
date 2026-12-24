@@ -1,7 +1,6 @@
 ## Please note
 The current version of the tool is heavily viebecoded from the original [Text2MindMap.com](https://tobloef.com/text2mindmap/), which I didn't personally write. 
 
-# Text2MindMap
 
 # Text2MindMap
 
