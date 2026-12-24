@@ -1,0 +1,7 @@
+{
+  "name": "text2mindmap",
+  "private": true,
+  "scripts": {
+    "test": "node --test"
+  }
+}

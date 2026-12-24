@@ -3,7 +3,7 @@
 	// Registry of all available shortcuts
 	const shortcutRegistry = [
 		// File menu
-		{ shortcut: 'Ctrl+N', action: 'New document' },
+		{ shortcut: 'Ctrl+Alt+N', action: 'New document' },
 		{ shortcut: 'Ctrl+O', action: 'Open document' },
 		{ shortcut: 'Ctrl+S', action: 'Save as .txt' },
 		{ shortcut: 'Ctrl+E', action: 'Export as SVG' },
@@ -48,14 +48,16 @@
 
 	$(document).ready(function() {
 		// Keyboard binding for help
-		shortcuts.addBinding('Ctrl+?', function(e) {
-			e.preventDefault();
-			openHelpModal();
+		document.addEventListener('keydown', function(event) {
+			if ((event.ctrlKey || event.metaKey) && event.key === '?') {
+				event.preventDefault();
+				openHelpModal();
+			}
 		});
 
 		// Close button handler
 		$(document).on('click', '#close-keyboard-help, #close-keyboard-help-button, #keyboard-help-backdrop', function(e) {
-			if (this.id === 'keyboard-help-backdrop' || this.id === 'close-keyboard-help') {
+			if (this.id === 'keyboard-help-backdrop' || this.id === 'close-keyboard-help' || this.id === 'close-keyboard-help-button') {
 				closeHelpModal();
 			}
 		});

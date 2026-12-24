@@ -19,9 +19,16 @@ navbar = (function() {
 			"file-open": appFunctions.fileOpen,
 			"file-save": appFunctions.fileSave,
 			"file-rename": appFunctions.fileRename,
+			"edit-undo": function() { undoRedo.applyUndo(); },
+			"edit-redo": function() { undoRedo.applyRedo(); },
 			"file-preferences": appFunctions.filePreferences,
 			"mindmap-lock-all": function() { mindmap.lockAll(); },
 			"mindmap-unlock-all": function() { mindmap.unlockAll(); },
+			"mindmap-fit": function() { mindmap.fitToScreen(); },
+			"mindmap-toggle-collapse": function() { mindmap.toggleCollapse(); },
+			"mindmap-expand-all": function() { mindmap.expandAll(); },
+			"keyboard-help-open": function() { keyboardHelp.open(); },
+			"share-link": function() { shareDocument(); },
 			// New feature hooks
 			"file-save-svg": function() {
 				if (typeof exportSVGFeature !== 'undefined') exportSVGFeature();
@@ -42,6 +49,8 @@ navbar = (function() {
 				closeDropdowns();
 			}
 		});
+
+		$("#mindmap-tidy").on("click", function() { mindmap.tidyUp(); });
 
 		$(document).on("click", function(event) {
 			closeDropdowns();

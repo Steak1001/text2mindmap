@@ -39,6 +39,16 @@
 			pendingText = text;
 			clearTimeout(timer);
 			timer = setTimeout(commitPending, 500);
+		},
+		applyUndo() {
+			const current = $('#textArea').val();
+			const previous = undoRedo.undo(current);
+			if (previous !== current) $('#textArea').val(previous).trigger('input');
+		},
+		applyRedo() {
+			const current = $('#textArea').val();
+			const next = undoRedo.redo(current);
+			if (next !== current) $('#textArea').val(next).trigger('input');
 		}
 	};
 
@@ -46,24 +56,11 @@
 		const $textArea = $('#textArea');
 		undoRedo.clear($textArea.val());
 		shortcuts.addBindings({
-			'Ctrl+Z': function() {
-				const current = $textArea.val();
-				const previous = undoRedo.undo(current);
-				if (previous !== current) $textArea.val(previous).trigger('input');
-			},
-			'Ctrl+Shift+Z': function() {
-				const current = $textArea.val();
-				const next = undoRedo.redo(current);
-				if (next !== current) $textArea.val(next).trigger('input');
-			}
+			'Ctrl+Z': undoRedo.applyUndo,
+			'Ctrl+Shift+Z': undoRedo.applyRedo
 		});
 		$textArea.on('input', function() { undoRedo.pushSnapshot($textArea.val()); });
 
-		const originalFileNew = appFunctions.fileNew;
-		appFunctions.fileNew = function() {
-			originalFileNew.call(appFunctions);
-			undoRedo.clear($textArea.val());
-		};
 	});
 
 	window.undoRedo = undoRedo;

@@ -134,11 +134,6 @@ form .form-div {
 	padding: 0.5em;
 }
 
-form .minicolors-swatch {
-	margin-bottom: 10px;
-	margin-right: 10px;
-}
-
 .checkbox-control {
 	display: flex;
 	-webkit-box-flex: 1;

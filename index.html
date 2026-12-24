@@ -6,15 +6,14 @@
 	<title>Text2MindMap</title>
 	<link rel="shortcut icon" type="image/png" href="Link1.png">
 
-	<link rel="stylesheet" href="styles/old/customstyles.css">
 	<script defer src="https://use.fontawesome.com/releases/v5.0.9/js/all.js" integrity="sha384-8iPTk2s/jMVj81dnzb/iFR2sdA7u06vHJyyLlAd4snFpCl/SnyUjRrbdJsw1pGIl" crossorigin="anonymous"></script>
 
     <link rel="stylesheet" href="styles/app.css?v=1.2">
-    <link rel="stylesheet" href="styles/navbar.css?v=1.3">
+	<link rel="stylesheet" href="styles/navbar.css?v=1.5">
     <link rel="stylesheet" href="styles/modal.css">
     <link rel="stylesheet" href="styles/document_title.css">
     <link rel="stylesheet" href="styles/editor.css">
-    <link rel="stylesheet" href="styles/viewer.css?v=1.2">
+    <link rel="stylesheet" href="styles/viewer.css?v=1.3">
     <link rel="stylesheet" href="styles/pane_resizer.css">
 	<!-- New feature styles -->
 	<link rel="stylesheet" href="styles/features.css">
@@ -31,11 +30,14 @@
         var userid = "";
         var user = "";
     </script>
-	<script src="scripts/parser.js?v=1.2"></script>
-	<script src="scripts/renderer.js?v=1.3"></script>
+	<script src="scripts/parser.js?v=1.3"></script>
+	<script src="scripts/node_identity.js?v=1.5"></script>
+	<script src="scripts/radial_placement.js?v=1.5"></script>
+	<script src="scripts/renderer.js?v=1.6"></script>
     
     <script src="scripts/unsaved_changes.js"></script>
     <script src="scripts/settings.js"></script>
+    <script src="scripts/documents.js?v=1.4"></script>
     <script src="scripts/document_title.js"></script>
     <script src="scripts/file_import.js"></script>
     <script src="scripts/file_export.js"></script>
@@ -50,7 +52,9 @@
 	<script src="scripts/features/undo_redo.js"></script>
 	<script src="scripts/features/canvas_export.js"></script>
 	<script src="scripts/features/keyboard_help.js"></script>
+	<script src="scripts/recent_document_store.js"></script>
 	<script src="scripts/features/recent_files.js"></script>
+	<script src="scripts/features/share.js"></script>
 	<script src="scripts/features/dark_mode.js"></script>
 	<script src="scripts/features/svg_export.js"></script>
 	<script src="scripts/features/find_replace.js"></script>
@@ -69,7 +73,7 @@
 				<li class="navbar-item navbar-button navbar-dropdown">
 					<a href="#">File</a>
 					<ul class="dropdown-content">
-						<li><a href="#" id="file-new"><i class="fa fa-file fa-fw"></i>New<span class="dropdown-shortcut">Ctrl+N</span></a></li>
+						<li><a href="#" id="file-new"><i class="fa fa-file fa-fw"></i>New<span class="dropdown-shortcut">Ctrl+Alt+N</span></a></li>
 						<li><a href="#" id="file-open"><i class="fa fa-upload fa-fw"></i>Open...<span class="dropdown-shortcut">Ctrl+O</span></a></li>
 						<li><a href="#" id="file-save"><i class="fa fa-save fa-fw"></i>Save as .txt...<span class="dropdown-shortcut">Ctrl+S</span></a></li>
 						<li class="dropdown-divider"></li>
@@ -92,6 +96,7 @@
 						<li><a href="#" id="edit-redo"><i class="fa fa-redo fa-fw"></i>Redo<span class="dropdown-shortcut">Ctrl+Shift+Z</span></a></li>
 						<li class="dropdown-divider"></li>
 						<li><a href="#" id="edit-find-replace"><i class="fa fa-search fa-fw"></i>Find &amp; Replace...<span class="dropdown-shortcut">Ctrl+H</span></a></li>
+						<li><a href="#" id="keyboard-help-open"><i class="fa fa-question-circle fa-fw"></i>Keyboard shortcuts</a></li>
 						<li class="dropdown-divider"></li>
 					</ul>
 				</li>
@@ -100,20 +105,25 @@
 					<ul class="dropdown-content">
 						<li><a href="#" id="mindmap-lock-all"><i class="fa fa-lock fa-fw"></i>Lock all<span class="dropdown-shortcut"></span></a></li>
 						<li><a href="#" id="mindmap-unlock-all"><i class="fa fa-unlock fa-fw"></i>Unlock all<span class="dropdown-shortcut"></span></a></li>
+						<li><a href="#" id="mindmap-fit"><i class="fa fa-expand fa-fw"></i>Fit to screen</a></li>
+						<li><a href="#" id="mindmap-toggle-collapse"><i class="fa fa-compress fa-fw"></i>Collapse/expand selected branch</a></li>
+						<li><a href="#" id="mindmap-expand-all"><i class="fa fa-expand-arrows-alt fa-fw"></i>Expand all branches</a></li>
 						<li class="dropdown-divider"></li>
 						<li><a href="#" id="file-preferences"><i class="fa fa-cogs fa-fw"></i>Preferences</a></li>
 					</ul>
 				</li>
 				<!-- Dark mode toggle -->
 				<li class="navbar-item navbar-button" id="copy-image-button" title="Copy image (Ctrl+Shift+C)">
-					<a href="#" aria-label="Copy mind map image"><i class="fa fa-clipboard fa-fw"></i></a>
+					<a href="#" aria-label="Copy mind map image"><i class="fa fa-clipboard fa-fw"></i><span>Copy image</span></a>
+				</li>
+				<li class="navbar-item navbar-button share-link-button" title="Copy share link">
+					<a href="#" id="share-link" aria-label="Copy share link"><i class="fa fa-share-alt fa-fw"></i><span>Share</span></a>
 				</li>
 				<li class="navbar-item navbar-button" id="dark-mode-toggle" title="Toggle dark mode">
-					<a href="#"><i class="fa fa-moon fa-fw"></i></a>
+					<a href="#"><i class="fa fa-moon fa-fw"></i><span>Dark</span></a>
 				</li>
-				<a href="https://pbs.twimg.com/media/GuH3DB-XMAAH_cZ?format=png&name=900x900" 
-  		  		 class="navbar-item navbar-icon" target="_blank" rel="noopener noreferrer">
-					<img src="Link1.png" width="20" height="20" alt="Hoep">
+				<a href="https://pbs.twimg.com/media/GuH3DB-XMAAH_cZ?format=png&name=900x900" class="navbar-item navbar-icon" target="_blank" rel="noopener noreferrer" aria-label="Open nugget image">
+					<img src="Link1.png" width="32" height="32" alt="Chicken nugget">
 				</a>
 				<a href="https://c.tenor.com/d2fqKfYn3QsAAAAC/tenor.gif" target="_blank" class="navbar-item navbar-text">
 					67 Schere Schörma
@@ -141,6 +151,9 @@
 				<div id="dragbar"></div>
 				<div id="viewer-container">
 					<div id="stageHolder"></div>
+					<button class="mindmap-tidy-button" id="mindmap-tidy" type="button" title="Rearrange the full mind map">
+						<i class="fa fa-magic" aria-hidden="true"></i><span>Tidy up</span>
+					</button>
 				</div>
 			</div>
 		</div>
@@ -230,6 +243,10 @@
 						<input type="checkbox" id="mindmapMotion" checked>
 						<label for="mindmapMotion">Bouncy floating motion</label>
 					</div>
+				</div>
+				<div class="form-group">
+					<label class="control-label" for="mindmapLayout">Layout</label>
+					<select id="mindmapLayout"><option value="radial">Radial</option><option value="left-to-right">Left to right</option></select>
 				</div>
 								<div class="form-group">
 									<label class="control-label">Color mode</label>

@@ -23,13 +23,9 @@ fileImport = (function() {
 		if (event.target.readyState !== 2) return;
 		if (event.target.error) { alert("There was an error opening the file."); return; }
 		const content = event.target.result;
-		documentTitle.setTitle(fileName.replace(/\.txt$/i, ""));
-		$("#textArea").val(content);
-		mindmap.render();
-		unsavedChanges.setHasChanges(false);
-		settings.setSetting("documentTitle", documentTitle.getTitle());
-		settings.setSetting("documentContent", content);
-		if (window.undoRedo) window.undoRedo.clear(content);
+		const title = fileName.replace(/\.txt$/i, "") || settings.getDefaultValue("documentTitle");
+		documentManager.loadDocument(documentManager.create(title, content));
+		if (window.recentFiles) recentFiles.add(documentManager.getCurrent());
 	}
 
 	function chooseFile() {

@@ -1,12 +1,37 @@
 // Lightweight Canvas 2D mind map renderer. No force simulation or canvas framework.
 (function() {
 	const palette = ['#3f3a3a', '#2365ba', '#16a85a', '#db482b', '#d58a12', '#365c8e', '#31975a', '#c2583f', '#9d793f', '#777777'];
-	const state = { canvas: null, ctx: null, nodes: [], links: [], width: 0, height: 0, zoom: 1, panX: 0, panY: 0, pointer: null, preferences: null, frame: 0, settleUntil: 0, lastTick: 0, hasFitted: false, userAdjustedView: false };
+	const state = { canvas: null, ctx: null, nodes: [], links: [], tree: null, nodeRecords: [], nextNodeId: 1, collapsed: new Set(), width: 0, height: 0, zoom: 1, panX: 0, panY: 0, pointer: null, preferences: null, frame: 0, lastTick: 0, hasFitted: false, userAdjustedView: false, selectedNode: null, panTween: null, tidyNext: false };
 	const savedPositions = new Map();
-	const keyFor = node => `line:${node.lineIndex}`;
+	let frameKind = '';
+	function stopFrame() {
+		if (!state.frame) return;
+		if (frameKind === 'timeout') clearTimeout(state.frame);
+		else cancelAnimationFrame(state.frame);
+		state.frame = 0;
+		frameKind = '';
+	}
+	function scheduleFrame(delay) {
+		if (state.frame) return;
+		if (delay) {
+			frameKind = 'timeout';
+			state.frame = setTimeout(() => animate(performance.now()), delay);
+		} else {
+			frameKind = 'raf';
+			state.frame = requestAnimationFrame(animate);
+		}
+	}
+	function keyFor(node) {
+		return node.id;
+	}
+
+	function persistPositions() {
+		if (!window.documentManager) return;
+		window.documentManager.updatePositions(Object.fromEntries(savedPositions));
+	}
 
 	function readPreferences() {
-		const defaults = { coloringMode: 2, lockAfterMoving: true, motionEnabled: true, colors: palette.slice() };
+		const defaults = { coloringMode: 2, lockAfterMoving: true, motionEnabled: true, layoutMode: 'radial', colors: palette.slice() };
 		try {
 			const stored = JSON.parse(localStorage.getItem('text2mindmap_renderer_preferences'));
 			if (stored && typeof stored === 'object') {
@@ -36,171 +61,187 @@
 			} else line = candidate;
 		});
 		lines.push(line || ' ');
-		const width = Math.min(maxWidth, Math.max(20, ...lines.map(text => state.ctx.measureText(text).width))) + 20;
+		const width = Math.min(maxWidth, Math.max(20, ...lines.map(text => state.ctx.measureText(text).width))) + 20 + (node.children.length ? 18 : 0);
 		return { width, height: lines.length * (fontSize + 2) + 10, fontSize, lines };
 	}
 
-	function layout(tree) {
-		if (!tree.root) return;
-		function leafCount(node) {
-			node.leaves = node.children.length ? node.children.reduce((sum, child) => sum + leafCount(child), 0) : 1;
+	function assignPosition(node, position) {
+		const kind = position.kind || (typeof position.locked === 'boolean' ? 'user' : 'auto');
+		node.targetX = position.x;
+		node.targetY = position.y;
+		node.positionKind = kind;
+		node.isFree = kind === 'user' && position.locked === false;
+		node.isPinned = kind === 'user' && position.locked !== false;
+	}
+
+	function visibleTree(tree) {
+		state.nodes = [];
+		state.links = [];
+		const visit = node => {
+			state.nodes.push(node);
+			if (state.collapsed.has(keyFor(node))) return;
+			node.children.forEach(child => {
+				state.links.push({ source: node, target: child, label: child.linkLabel });
+				visit(child);
+			});
+		};
+		if (tree.root) visit(tree.root);
+	}
+
+	function layoutStructured(tree) {
+		if (!tree.root) return [];
+		const countLeaves = node => {
+			node.leaves = state.collapsed.has(keyFor(node)) || !node.children.length
+				? 1 : node.children.reduce((sum, child) => sum + countLeaves(child), 0);
 			return node.leaves;
-		}
-		leafCount(tree.root);
+		};
+		countLeaves(tree.root);
 		const place = (node, start, end) => {
 			const saved = savedPositions.get(keyFor(node));
-			if (saved) {
-				node.targetX = saved.x;
-				node.targetY = saved.y;
-				node.isFree = saved.locked === false;
-				node.isPinned = saved.locked !== false;
-			} else if (node === tree.root) {
-				node.targetX = 0;
-				node.targetY = 0;
-			} else {
-				const angle = (start + end) / 2;
-				const radius = Math.max(150, tree.root.leaves * 20) + 150 * (node.level - 1);
-				node.targetX = Math.cos(angle) * radius;
-				node.targetY = Math.sin(angle) * radius;
+			if (saved) assignPosition(node, saved);
+			else {
+				const position = node === tree.root ? { x: 0, y: 0, kind: 'auto', locked: false } : {
+					x: node.level * 250, y: (start + end) / 2 * 120, kind: 'auto', locked: false
+				};
+				savedPositions.set(keyFor(node), position);
+				assignPosition(node, position);
 			}
-			const box = measureNode(node);
-			node.width = box.width;
-			node.height = box.height;
-			node.fontSize = box.fontSize;
-			node.lines = box.lines;
-			state.nodes.push(node);
 			let cursor = start;
 			node.children.forEach(child => {
 				const span = (end - start) * child.leaves / node.leaves;
 				place(child, cursor, cursor + span);
 				cursor += span;
-				state.links.push({
-					source: node,
-					target: child,
-					label: child.linkLabel,
-					restLength: Math.hypot(child.targetX - node.targetX, child.targetY - node.targetY)
-				});
 			});
 		};
-		place(tree.root, -Math.PI, Math.PI);
+		place(tree.root, -tree.root.leaves / 2, tree.root.leaves / 2);
+		return [];
+	}
+
+	function layout(tree, forceTidy = false) {
+		const previousMotion = new Map(state.nodes.map(node => [keyFor(node), node]));
+		if (!tree.root) {
+			const hadPositions = savedPositions.size > 0;
+			savedPositions.clear();
+			state.nodes = [];
+			state.links = [];
+			state.tidyNext = false;
+			if (hadPositions) persistPositions();
+			return [];
+		}
+		tree.nodes.forEach(node => {
+			const box = measureNode(node);
+			node.width = box.width; node.height = box.height;
+			node.fontSize = box.fontSize; node.lines = box.lines;
+		});
+		const previouslyPlaced = new Set(savedPositions.keys());
+		const currentIds = new Set(tree.nodes.map(keyFor));
+		for (const id of savedPositions.keys()) if (!currentIds.has(id)) savedPositions.delete(id);
+		let newlyPlaced = [];
+		if (state.preferences.layoutMode === 'left-to-right') {
+			layoutStructured(tree);
+			newlyPlaced = tree.nodes.filter(node => !previouslyPlaced.has(keyFor(node)));
+		} else {
+			const shouldTidy = forceTidy || state.tidyNext || !tree.nodes.some(node => savedPositions.has(keyFor(node)));
+			const placed = window.radialPlacement.placeRadial(tree.nodes.map(node => ({
+				id: keyFor(node), parentId: node.parent ? keyFor(node.parent) : null, width: node.width, height: node.height
+			})), Object.fromEntries(savedPositions), { tidy: shouldTidy });
+			savedPositions.clear();
+			Object.entries(placed).forEach(([id, position]) => savedPositions.set(id, position));
+			tree.nodes.forEach(node => assignPosition(node, savedPositions.get(keyFor(node))));
+			newlyPlaced = tree.nodes.filter(node => !previouslyPlaced.has(keyFor(node)) || shouldTidy);
+			state.tidyNext = false;
+		}
+		visibleTree(tree);
+		state.nodes.forEach(node => {
+			const previous = previousMotion.get(keyFor(node));
+			if (!previous) return;
+			for (const property of ['x', 'y', 'vx', 'vy', 'floatX', 'floatY', 'floatPhase', 'isFollowing', 'popStart']) {
+				if (previous[property] !== undefined) node[property] = previous[property];
+			}
+		});
+		if (newlyPlaced.length) persistPositions();
+		state.tidyNext = false;
+		return newlyPlaced.filter(node => state.nodes.includes(node));
 	}
 
 	function isMotionActive() {
 		return state.preferences.motionEnabled && !(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
 	}
 
-	function startMotion(previousNodes) {
-		if (!state.nodes.length) {
-			if (state.frame) cancelAnimationFrame(state.frame);
-			state.frame = 0;
-			draw();
-			return;
+	function phaseFor(id) {
+		let hash = 2166136261;
+		for (const char of String(id)) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
+		return ((hash >>> 0) / 4294967296) * Math.PI * 2;
+	}
+
+	function startMotion() {
+		const motionActive = isMotionActive();
+		if (!isMotionActive() && state.panTween) {
+			state.panX = state.panTween.toX; state.panY = state.panTween.toY;
+			state.panTween = null;
 		}
-		const now = performance.now();
-		const reducedMotion = !isMotionActive();
 		state.nodes.forEach(node => {
-			const previous = previousNodes.get(keyFor(node));
-			if (previous) {
-				node.x = previous.x;
-				node.y = previous.y;
-				node.vx = (previous.vx || 0) * 0.52 + (reducedMotion ? 0 : (Math.random() - 0.5) * 2.8);
-				node.vy = (previous.vy || 0) * 0.52 + (reducedMotion ? 0 : (Math.random() - 0.5) * 2.8);
-			} else if (node.parent) {
-				// New nodes bounce around their final slot instead of flying out from the root.
-				node.x = node.targetX + (reducedMotion ? 0 : (Math.random() - 0.5) * 16);
-				node.y = node.targetY + (reducedMotion ? 0 : (Math.random() - 0.5) * 16);
-				node.vx = reducedMotion ? 0 : (Math.random() - 0.5) * 4;
-				node.vy = reducedMotion ? 0 : (Math.random() - 0.5) * 4;
-			} else {
-				node.x = node.targetX;
-				node.y = node.targetY;
+			if (!motionActive) {
+				node.x = node.targetX; node.y = node.targetY;
 				node.vx = node.vy = 0;
+				node.floatX = node.floatY = 0;
+				node.isFollowing = false;
+				delete node.popStart;
+				return;
 			}
-			node.floatPhase = node.floatPhase || Math.random() * Math.PI * 2;
-			node.floatX = node.floatY = 0;
+			if (!Number.isFinite(node.x) || !Number.isFinite(node.y)) {
+				node.x = node.targetX; node.y = node.targetY;
+				node.vx = node.vy = 0;
+				node.floatPhase = phaseFor(node.id);
+				node.floatX = node.floatY = 0;
+				node.isFollowing = false;
+			}
 		});
-		state.settleUntil = now + (reducedMotion ? 0 : 1250);
-		if (!state.frame) {
-			state.lastTick = now;
-			state.frame = requestAnimationFrame(animate);
-		}
+		if (!state.nodes.length) { stopFrame(); draw(); return; }
+		if (motionActive && (state.panTween || state.nodes.some(node => node.isFree || node.isFollowing || node.popStart != null))) scheduleFrame();
+		else if (!state.panTween && !state.nodes.some(node => node.popStart != null)) stopFrame();
+		draw();
 	}
 
 	function animate(now) {
 		state.frame = 0;
+		frameKind = '';
 		const reducedMotion = !isMotionActive();
 		const delta = Math.min(2, Math.max(0.25, (now - (state.lastTick || now)) / 16.67));
 		state.lastTick = now;
-		let energy = 0;
-		if (now < state.settleUntil && !reducedMotion) {
-			state.nodes.forEach(node => {
-				if (state.pointer?.draggingNodes?.has(node) || node.isPinned) return;
-				node.vx = (node.vx + (node.targetX - node.x) * 0.038 * delta) * Math.pow(0.79, delta);
-				node.vy = (node.vy + (node.targetY - node.y) * 0.038 * delta) * Math.pow(0.79, delta);
-				node.x += node.vx * delta;
-				node.y += node.vy * delta;
-			});
-			state.links.forEach(link => {
-				const dx = link.target.x - link.source.x;
-				const dy = link.target.y - link.source.y;
-				const distance = Math.hypot(dx, dy) || 1;
-				const force = (distance - link.restLength) * 0.012 * delta;
-				const forceX = dx / distance * force;
-				const forceY = dy / distance * force;
-				if (!link.source.isPinned && !state.pointer?.draggingNodes?.has(link.source)) {
-					link.source.vx += forceX;
-					link.source.vy += forceY;
-				}
-				if (!link.target.isPinned && !state.pointer?.draggingNodes?.has(link.target)) {
-					link.target.vx -= forceX;
-					link.target.vy -= forceY;
-				}
-			});
-			const cellSize = 280;
-			const maxDimension = state.nodes.reduce((max, node) => Math.max(max, node.width, node.height), 0);
-			const buckets = new Map();
-			state.nodes.forEach((node, index) => {
-				const cellX = Math.floor(node.x / cellSize), cellY = Math.floor(node.y / cellSize);
-				const key = `${cellX},${cellY}`;
-				if (!buckets.has(key)) buckets.set(key, []);
-				buckets.get(key).push(index);
-			});
-			state.nodes.forEach((a, left) => {
-				const cellX = Math.floor(a.x / cellSize), cellY = Math.floor(a.y / cellSize);
-				const range = Math.ceil((Math.max(a.width, a.height) + maxDimension) / (2 * cellSize));
-				for (let offsetX = -range; offsetX <= range; offsetX++) {
-					for (let offsetY = -range; offsetY <= range; offsetY++) {
-						const candidates = buckets.get(`${cellX + offsetX},${cellY + offsetY}`) || [];
-						candidates.forEach(right => {
-							if (right <= left) return;
-							const b = state.nodes[right];
-							const dx = b.x - a.x, dy = b.y - a.y;
-							const overlapX = (a.width + b.width) / 2 + 8 - Math.abs(dx);
-							const overlapY = (a.height + b.height) / 2 + 8 - Math.abs(dy);
-							if (overlapX > 0 && overlapY > 0) {
-								const forceX = Math.sign(dx || 1) * Math.min(0.8, overlapX * 0.012) * delta;
-								const forceY = Math.sign(dy || 1) * Math.min(0.8, overlapY * 0.012) * delta;
-								if (a.level && !a.isPinned && !state.pointer?.draggingNodes?.has(a)) { a.vx -= forceX; a.vy -= forceY; }
-								if (b.level && !b.isPinned && !state.pointer?.draggingNodes?.has(b)) { b.vx += forceX; b.vy += forceY; }
-							}
-						});
-					}
-				}
-			});
-		}
+		let following = false;
 		state.nodes.forEach(node => {
-			energy += Math.abs(node.vx || 0) + Math.abs(node.vy || 0);
+			if (node.isFollowing && !reducedMotion) {
+				node.vx = (node.vx + (node.targetX - node.x) * 0.05 * delta) * Math.pow(0.73, delta);
+				node.vy = (node.vy + (node.targetY - node.y) * 0.05 * delta) * Math.pow(0.73, delta);
+				node.x += node.vx * delta; node.y += node.vy * delta;
+				if (Math.hypot(node.targetX - node.x, node.targetY - node.y) < 0.8 && Math.hypot(node.vx, node.vy) < 0.8) {
+					node.x = node.targetX; node.y = node.targetY; node.vx = node.vy = 0; node.isFollowing = false;
+				}
+			}
+			following ||= !!node.isFollowing;
 			if (state.pointer?.draggingNodes?.has(node)) {
 				node.floatX = node.floatY = 0;
 				return;
 			}
 			const phase = now * 0.00075 + node.floatPhase;
-			const amplitude = reducedMotion || node.isPinned ? 0 : (node.isFree ? 7 : (now < state.settleUntil ? 0.18 : 0.72));
+			const amplitude = reducedMotion || !node.isFree ? 0 : 7;
 			node.floatX = Math.sin(phase) * amplitude;
 			node.floatY = Math.cos(phase * 0.83) * amplitude;
 		});
+		if (state.panTween) {
+			const tween = state.panTween;
+			const progress = Math.min(1, (now - tween.start) / tween.duration);
+			const eased = 1 - Math.pow(1 - progress, 3);
+			state.panX = tween.fromX + (tween.toX - tween.fromX) * eased;
+			state.panY = tween.fromY + (tween.toY - tween.fromY) * eased;
+			if (progress >= 1) state.panTween = null;
+		}
 		draw();
-		if (!reducedMotion || (now < state.settleUntil && energy > 0.05)) state.frame = requestAnimationFrame(animate);
+		const hasFreeNodes = state.nodes.some(node => node.isFree);
+		const hasPoppingNodes = state.nodes.some(node => node.popStart != null);
+		if (!reducedMotion && (following || state.panTween || hasPoppingNodes)) scheduleFrame();
+		else if (!reducedMotion && hasFreeNodes) scheduleFrame(80);
 	}
 
 	function draw() {
@@ -236,8 +277,17 @@
 		state.nodes.forEach(node => {
 			const nodeX = node.x + node.floatX;
 			const nodeY = node.y + node.floatY;
-			const x = nodeX - node.width / 2;
-			const y = nodeY - node.height / 2;
+			let popScale = 1;
+			if (node.popStart != null) {
+				const progress = Math.max(0, (performance.now() - node.popStart) / 380);
+				if (progress >= 1) delete node.popStart;
+				else popScale = 1 - Math.exp(-7 * progress) * Math.cos(11 * progress);
+			}
+			const x = -node.width / 2;
+			const y = -node.height / 2;
+			ctx.save();
+			ctx.translate(nodeX, nodeY);
+			ctx.scale(popScale, popScale);
 			ctx.save();
 			ctx.shadowColor = 'rgba(0, 0, 0, .28)';
 			ctx.shadowBlur = 3;
@@ -252,8 +302,17 @@
 			ctx.textAlign = 'center';
 			ctx.textBaseline = 'middle';
 			const lineHeight = node.fontSize + 2;
-			const firstY = nodeY - (node.lines.length - 1) * lineHeight / 2;
-			node.lines.forEach((line, index) => ctx.fillText(line, nodeX, firstY + index * lineHeight));
+			const firstY = -(node.lines.length - 1) * lineHeight / 2;
+			node.lines.forEach((line, index) => ctx.fillText(line, 0, firstY + index * lineHeight));
+			if (node.children.length) {
+				const badgeX = x + node.width - 10;
+				ctx.beginPath(); ctx.arc(badgeX, 0, 7, 0, Math.PI * 2);
+				ctx.fillStyle = 'rgba(0,0,0,.2)'; ctx.fill();
+				ctx.strokeStyle = 'rgba(255,255,255,.8)'; ctx.lineWidth = 1; ctx.stroke();
+				ctx.font = 'bold 11px Arial, sans-serif'; ctx.textAlign = 'center'; ctx.fillStyle = '#fff';
+				ctx.fillText(state.collapsed.has(keyFor(node)) ? '+' : '-', badgeX, 0.5);
+			}
+			ctx.restore();
 		});
 		ctx.restore();
 	}
@@ -279,6 +338,37 @@
 		state.panX = -(left + right) / 2 * state.zoom;
 		state.panY = -(top + bottom) / 2 * state.zoom;
 		state.hasFitted = true;
+	}
+
+	function revealNewNodes(nodes) {
+		if (!state.canvas || !state.hasFitted || !nodes.length) return;
+		let visible = nodes;
+		const margin = 30;
+		const bounds = list => {
+			const rectangles = list.map(node => {
+				const x = state.width / 2 + state.panX + (node.x + node.floatX) * state.zoom;
+				const y = state.height / 2 + state.panY + (node.y + node.floatY) * state.zoom;
+				return { left: x - node.width * state.zoom / 2, right: x + node.width * state.zoom / 2,
+					top: y - node.height * state.zoom / 2, bottom: y + node.height * state.zoom / 2 };
+			});
+			return { left: Math.min(...rectangles.map(rect => rect.left)), right: Math.max(...rectangles.map(rect => rect.right)),
+				top: Math.min(...rectangles.map(rect => rect.top)), bottom: Math.max(...rectangles.map(rect => rect.bottom)) };
+		};
+		let box = bounds(visible);
+		if (box.right - box.left > state.width - margin * 2 || box.bottom - box.top > state.height - margin * 2) {
+			visible = [nodes[nodes.length - 1]];
+			box = bounds(visible);
+		}
+		let dx = 0, dy = 0;
+		if (box.left < margin) dx = margin - box.left;
+		else if (box.right > state.width - margin) dx = state.width - margin - box.right;
+		if (box.top < margin) dy = margin - box.top;
+		else if (box.bottom > state.height - margin) dy = state.height - margin - box.bottom;
+		if (!dx && !dy) return;
+		state.userAdjustedView = true;
+		if (!isMotionActive()) { state.panX += dx; state.panY += dy; draw(); return; }
+		state.panTween = { fromX: state.panX, fromY: state.panY, toX: state.panX + dx, toY: state.panY + dy, start: performance.now(), duration: 260 };
+		scheduleFrame();
 	}
 
 	function worldPoint(event) {
@@ -324,8 +414,10 @@
 
 	function installPointerHandlers() {
 		state.canvas.addEventListener('pointerdown', event => {
+			state.panTween = null;
 			const point = worldPoint(event);
 			const node = hitTest(point);
+			state.selectedNode = node;
 			state.pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, panX: state.panX, panY: state.panY, node, moved: false };
 			if (node) {
 				state.pointer.startWorld = point;
@@ -356,6 +448,7 @@
 					gesture.dragNodes.slice(1).forEach(node => {
 						node.isPinned = false;
 						node.isFree = false;
+						node.isFollowing = true;
 					});
 				}
 				gesture.positions.forEach(position => {
@@ -368,8 +461,9 @@
 						position.node.vx = position.node.vy = 0;
 					}
 				});
-				state.settleUntil = performance.now() + 900;
+				if (!gesture.staticMode && isMotionActive()) scheduleFrame();
 			} else {
+				state.panTween = null;
 				state.panX = gesture.panX + event.clientX - gesture.x;
 				state.panY = gesture.panY + event.clientY - gesture.y;
 				if (gesture.moved) state.userAdjustedView = true;
@@ -388,17 +482,25 @@
 					savedPositions.set(keyFor(node), {
 						x: node.targetX,
 						y: node.targetY,
+						kind: 'user',
 						locked: shouldPin
 					});
 				});
+				persistPositions();
 			}
 			state.pointer = null;
 			state.canvas.style.cursor = 'move';
+			if (isMotionActive() && state.nodes.some(node => node.isFollowing || node.isFree)) scheduleFrame();
 		};
 		state.canvas.addEventListener('pointerup', finish);
 		state.canvas.addEventListener('pointercancel', finish);
+		state.canvas.addEventListener('dblclick', event => {
+			const node = hitTest(worldPoint(event));
+			if (node) mindmap.toggleCollapse(node);
+		});
 		state.canvas.addEventListener('wheel', event => {
 			event.preventDefault();
+			state.panTween = null;
 			const oldZoom = state.zoom;
 			state.zoom = Math.max(0.35, Math.min(3, oldZoom * (event.deltaY < 0 ? 1.1 : 0.9)));
 			state.userAdjustedView = true;
@@ -442,7 +544,97 @@
 		draw();
 	}
 
+	function exportSnapshot() {
+		const nodes = state.nodes.map(node => ({ ...node, x: node.x + node.floatX, y: node.y + node.floatY }));
+		const byKey = new Map(nodes.map(node => [keyFor(node), node]));
+		const links = state.links.map(link => ({ source: byKey.get(keyFor(link.source)), target: byKey.get(keyFor(link.target)), label: link.label })).filter(link => link.source && link.target);
+		if (!nodes.length) return null;
+		const padding = 32;
+		const left = Math.min(...nodes.map(node => node.x - node.width / 2)) - padding;
+		const right = Math.max(...nodes.map(node => node.x + node.width / 2)) + padding;
+		const top = Math.min(...nodes.map(node => node.y - node.height / 2)) - padding;
+		const bottom = Math.max(...nodes.map(node => node.y + node.height / 2)) + padding;
+		const background = getComputedStyle(document.getElementById('stageHolder')).backgroundColor;
+		return { nodes, links, left, top, width: Math.max(1, right - left), height: Math.max(1, bottom - top), background: background === 'rgba(0, 0, 0, 0)' ? '#ffffff' : background };
+	}
+
+	function createExportCanvas() {
+		const snapshot = exportSnapshot();
+		if (!snapshot) return null;
+		const scale = Math.min(2, 12000 / snapshot.width, 12000 / snapshot.height);
+		const canvas = document.createElement('canvas');
+		canvas.width = Math.max(1, Math.ceil(snapshot.width * scale));
+		canvas.height = Math.max(1, Math.ceil(snapshot.height * scale));
+		const ctx = canvas.getContext('2d');
+		ctx.scale(scale, scale);
+		ctx.translate(-snapshot.left, -snapshot.top);
+		ctx.fillStyle = snapshot.background;
+		ctx.fillRect(snapshot.left, snapshot.top, snapshot.width, snapshot.height);
+		ctx.strokeStyle = '#cccccc';
+		ctx.lineWidth = 1.5;
+		ctx.font = '11px Arial, sans-serif';
+		snapshot.links.forEach(link => {
+			ctx.beginPath(); ctx.moveTo(link.source.x, link.source.y); ctx.lineTo(link.target.x, link.target.y); ctx.stroke();
+			if (link.label) {
+				const x = (link.source.x + link.target.x) / 2, y = (link.source.y + link.target.y) / 2;
+				ctx.fillStyle = '#666666'; ctx.fillText(link.label, x - ctx.measureText(link.label).width / 2, y - 5);
+			}
+		});
+		snapshot.nodes.forEach(node => {
+			const x = node.x - node.width / 2, y = node.y - node.height / 2;
+			ctx.fillStyle = colorFor(node); ctx.beginPath(); ctx.roundRect(x, y, node.width, node.height, 2); ctx.fill();
+			ctx.fillStyle = '#ffffff'; ctx.font = `${node.fontSize}px Helvetica, Verdana, sans-serif`;
+			ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+			const lineHeight = node.fontSize + 2, firstY = node.y - (node.lines.length - 1) * lineHeight / 2;
+			node.lines.forEach((line, index) => ctx.fillText(line, node.x, firstY + index * lineHeight));
+		});
+		return canvas;
+	}
+
+	function escapeXML(value) {
+		return String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[char]);
+	}
+
+	function exportSVG() {
+		const snapshot = exportSnapshot();
+		if (!snapshot) return '';
+		const shapes = snapshot.links.map(link => {
+			const label = link.label ? `<text x="${(link.source.x + link.target.x) / 2}" y="${(link.source.y + link.target.y) / 2 - 5}" text-anchor="middle" fill="#666" font="11px Arial">${escapeXML(link.label)}</text>` : '';
+			return `<line x1="${link.source.x}" y1="${link.source.y}" x2="${link.target.x}" y2="${link.target.y}" stroke="#ccc" stroke-width="1.5"/>${label}`;
+		}).join('');
+		const boxes = snapshot.nodes.map(node => {
+			const x = node.x - node.width / 2, y = node.y - node.height / 2;
+			const lineHeight = node.fontSize + 2, firstY = node.y - (node.lines.length - 1) * lineHeight / 2;
+			const text = node.lines.map((line, index) => `<text x="${node.x}" y="${firstY + index * lineHeight}" text-anchor="middle" dominant-baseline="middle" fill="#fff" font-family="Helvetica,Verdana,sans-serif" font-size="${node.fontSize}">${escapeXML(line)}</text>`).join('');
+			return `<rect x="${x}" y="${y}" width="${node.width}" height="${node.height}" rx="2" fill="${escapeXML(colorFor(node))}"/>${text}`;
+		}).join('');
+		return `<svg xmlns="http://www.w3.org/2000/svg" width="${snapshot.width}" height="${snapshot.height}" viewBox="0 0 ${snapshot.width} ${snapshot.height}"><rect width="100%" height="100%" fill="${escapeXML(snapshot.background)}"/><g transform="translate(${-snapshot.left} ${-snapshot.top})">${shapes}${boxes}</g></svg>`;
+	}
+
 	const mindmap = {
+		setDocument(document) {
+			stopFrame();
+			state.panTween = null;
+			savedPositions.clear();
+			state.nodes = [];
+			state.links = [];
+			state.tree = null;
+			state.nodeRecords = Array.isArray(document && document.nodeIds) ? document.nodeIds : [];
+			state.nextNodeId = Math.max(1, Number(document && document.nextNodeId) || 1);
+			state.pointer = null;
+			state.collapsed = new Set(Object.entries(document && document.collapsed || {}).filter(([, value]) => value).map(([key]) => key));
+			if (document && document.positions) {
+				Object.entries(document.positions).forEach(([key, position]) => {
+					if (position && Number.isFinite(position.x) && Number.isFinite(position.y)) {
+						savedPositions.set(key, { ...position, x: position.x, y: position.y,
+							kind: position.kind || (typeof position.locked === 'boolean' ? 'user' : 'auto'),
+							locked: position.locked === true });
+					}
+				});
+			}
+			state.userAdjustedView = false;
+			state.hasFitted = false;
+		},
 		render() {
 			if (!state.canvas) {
 				const holder = document.getElementById('stageHolder');
@@ -460,6 +652,7 @@
 				const mode = document.getElementById('coloringMode');
 				const lock = document.getElementById('lockAfterMoving');
 				const motion = document.getElementById('mindmapMotion');
+				const layoutMode = document.getElementById('mindmapLayout');
 				if (mode) {
 					mode.value = String(state.preferences.coloringMode);
 					mode.addEventListener('change', () => {
@@ -471,14 +664,16 @@
 					lock.checked = state.preferences.lockAfterMoving;
 					lock.addEventListener('change', () => {
 						state.preferences.lockAfterMoving = lock.checked;
-						savedPositions.forEach(position => { position.locked = lock.checked; });
+						savedPositions.forEach(position => { if (position.kind === 'user') position.locked = lock.checked; });
 						state.nodes.forEach(node => {
-							if (savedPositions.has(keyFor(node))) {
+							if (savedPositions.get(keyFor(node))?.kind === 'user') {
 								node.isFree = !lock.checked;
 								node.isPinned = lock.checked;
 							}
 						});
+						persistPositions();
 						persistPreferences();
+						if (isMotionActive() && state.nodes.some(node => node.isFree)) scheduleFrame();
 						draw();
 					});
 				}
@@ -490,45 +685,99 @@
 						mindmap.render();
 					});
 				}
+				if (layoutMode) {
+					layoutMode.value = state.preferences.layoutMode;
+					layoutMode.addEventListener('change', () => {
+						state.preferences.layoutMode = layoutMode.value;
+						savedPositions.clear();
+						state.userAdjustedView = false;
+						state.hasFitted = false;
+						if (window.documentManager) window.documentManager.updatePositions({});
+						persistPreferences();
+						mindmap.render();
+					});
+				}
 				renderColors();
 			}
-			const previousNodes = new Map(state.nodes.map(node => [keyFor(node), { x: node.x, y: node.y, vx: node.vx, vy: node.vy }]));
+			const hadTree = !!state.tree;
+			const wasTidy = state.tidyNext;
 			const source = document.getElementById('textArea')?.value || '';
-			state.tree = window.mindmapParser.parse(source);
-			state.nodes = [];
-			state.links = [];
+			const nextTree = window.mindmapParser.parse(source);
+			const previousRecords = state.tree ? state.tree.nodes : state.nodeRecords;
+			const identities = window.nodeIdentity.assignStableNodeIds(previousRecords, nextTree.nodes, state.nextNodeId);
+			state.nodeRecords = identities.records;
+			state.nextNodeId = identities.nextId;
+			const selectedId = state.selectedNode && keyFor(state.selectedNode);
+			state.selectedNode = selectedId ? nextTree.nodes.find(node => keyFor(node) === selectedId) || null : null;
+			if (window.documentManager) window.documentManager.updateNodeIds(state.nodeRecords, state.nextNodeId);
+			state.tree = nextTree;
 			if (state.ctx) {
-				layout(state.tree);
-				if (!previousNodes.size && state.nodes.length) state.hasFitted = false;
-				startMotion(previousNodes);
+				const newNodes = layout(state.tree, wasTidy);
+				startMotion();
+				resize();
+				if (hadTree && !wasTidy) {
+					revealNewNodes(newNodes);
+					if (isMotionActive() && newNodes.length) {
+						const popStart = performance.now();
+						newNodes.forEach(node => { node.popStart = popStart; });
+						scheduleFrame();
+					}
+				}
 			}
-			resize();
 		},
 		updateCanvasSize: resize,
 		zoom(amount) { setZoom(state.zoom * (amount > 0 ? 1.1 : 0.9)); },
 		setZoom,
 		getZoomLevel() { return Math.round(state.zoom * 100); },
+		fitToScreen() { state.userAdjustedView = false; state.hasFitted = false; resize(); },
+		tidyUp() {
+			savedPositions.clear();
+			state.tidyNext = true;
+			state.userAdjustedView = false;
+			state.hasFitted = false;
+			this.render();
+		},
+		toggleCollapse(node = state.selectedNode) {
+			if (typeof node === 'string') node = state.tree && state.tree.nodes.find(item => keyFor(item) === node);
+			if (!node || !node.children.length) return false;
+			const key = keyFor(node);
+			if (state.collapsed.has(key)) state.collapsed.delete(key); else state.collapsed.add(key);
+			if (window.documentManager) window.documentManager.updateCollapsed(Object.fromEntries([...state.collapsed].map(item => [item, true])));
+			this.render();
+			return true;
+		},
+		expandAll() {
+			state.collapsed.clear();
+			if (window.documentManager) window.documentManager.updateCollapsed({});
+			this.render();
+		},
+		createExportCanvas,
+		exportSVG,
 		lockAll() {
 			state.preferences.lockAfterMoving = true;
-			state.nodes.forEach(node => {
-				node.targetX = node.x;
-				node.targetY = node.y;
+			(state.tree ? state.tree.nodes : state.nodes).forEach(node => {
+				if (Number.isFinite(node.x)) { node.targetX = node.x; node.targetY = node.y; }
 				node.isFree = false;
 				node.isPinned = true;
-				savedPositions.set(keyFor(node), { x: node.x, y: node.y, locked: true });
+				const prior = savedPositions.get(keyFor(node)) || { x: node.targetX, y: node.targetY };
+				savedPositions.set(keyFor(node), { ...prior, kind: 'user', locked: true });
 			});
-			persistPreferences(); draw();
+			persistPositions(); persistPreferences();
+			if (isMotionActive() && state.nodes.some(node => node.isFree)) scheduleFrame();
+			draw();
 		},
 		unlockAll() {
 			state.preferences.lockAfterMoving = false;
-			state.nodes.forEach(node => {
-				node.targetX = node.x;
-				node.targetY = node.y;
+			(state.tree ? state.tree.nodes : state.nodes).forEach(node => {
+				if (Number.isFinite(node.x)) { node.targetX = node.x; node.targetY = node.y; }
 				node.isFree = true;
 				node.isPinned = false;
-				savedPositions.set(keyFor(node), { x: node.x, y: node.y, locked: false });
+				const prior = savedPositions.get(keyFor(node)) || { x: node.targetX, y: node.targetY };
+				savedPositions.set(keyFor(node), { ...prior, kind: 'user', locked: false });
 			});
-			persistPreferences(); draw();
+			persistPositions(); persistPreferences();
+			if (isMotionActive() && state.nodes.some(node => node.isFree)) scheduleFrame();
+			draw();
 		},
 		getCanvas() { return state.canvas; }
 	};
@@ -542,5 +791,9 @@
 	});
 	window.addEventListener('keydown', event => {
 		if (event.key === 'Escape') state.pointer = null;
+	});
+	document.addEventListener('visibilitychange', () => {
+		if (document.hidden) stopFrame();
+		else if (isMotionActive() && (state.panTween || state.nodes.some(node => node.isFree || node.isFollowing))) scheduleFrame();
 	});
 }());

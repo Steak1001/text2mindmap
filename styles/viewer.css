@@ -7,9 +7,33 @@
 }
 
 #viewer-container {
+	position: relative;
 	height: 100%;
 	display: flex;
 }
+
+.mindmap-tidy-button {
+	position: absolute;
+	right: 16px;
+	bottom: 16px;
+	z-index: 4;
+	display: inline-flex;
+	align-items: center;
+	gap: 8px;
+	padding: 9px 13px;
+	border: 1px solid rgba(0, 0, 0, .18);
+	border-radius: 6px;
+	background: #fff;
+	color: #333;
+	box-shadow: 0 2px 8px rgba(0, 0, 0, .18);
+	font: 14px sans-serif;
+	cursor: pointer;
+}
+
+.mindmap-tidy-button:hover { background: #f2f2f2; }
+.mindmap-tidy-button:focus-visible { outline: 2px solid #2780e3; outline-offset: 2px; }
+body.dark-mode .mindmap-tidy-button { background: #333; color: #fff; border-color: #666; }
+body.dark-mode .mindmap-tidy-button:hover { background: #444; }
 
 #stageHolder {
 	width: 100%;
@@ -17,6 +41,7 @@
 	min-width: 0;
 	min-height: 0;
 	overflow: hidden;
+	cursor: move;
 }
 
 #stageHolder canvas {

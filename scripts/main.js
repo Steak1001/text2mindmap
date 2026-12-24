@@ -4,9 +4,10 @@
     }
 
     $(document).ready(function() {
-        documentTitle.setTitle(settings.getSetting("documentTitle"));
+        documentManager.loadDocument(documentManager.initialize());
 
         $(window).on("beforeunload", function(event) {
+            documentManager.persistNow();
             if (unsavedChanges.getHasChanges()) {
                 const message = "You have unsaved changes. Are you sure you want to leave without saving?";
                 if (event) { event.returnValue = message; }
@@ -17,7 +18,7 @@
 
         $(document).on("keydown", shortcuts.handleKeypress);
         const bindings = {
-            "Ctrl+N": appFunctions.fileNew,
+            "Ctrl+Alt+N": appFunctions.fileNew,
             "Ctrl+O": appFunctions.fileOpen,
             "Ctrl+S": appFunctions.fileSave
         };
@@ -27,21 +28,23 @@
             $(".modal").removeClass("active");
         });
 
-        $("#textArea").val(settings.getSetting("documentContent"));
-        mindmap.render();
-
         function updateMindMap() {
             const value = $("#textArea").val();
             unsavedChanges.setHasChanges(true);
-            settings.setSetting("documentContent", value);
+            documentManager.updateText(value);
             mindmap.render();
+            clearTimeout(window.recentDocumentTimer);
+            window.recentDocumentTimer = setTimeout(() => {
+                if (window.recentFiles) recentFiles.add(documentManager.getCurrent());
+            }, 500);
         }
 
         editorInput.install($("#textArea")[0]);
 
         $('#textArea').on("input propertychange", updateMindMap);
-        $('#textArea').on("keydown", function(e) {
-            unsavedChanges.setHasChanges(true);
+
+		$('.document-title-input').on('change blur', function() {
+			if (window.recentFiles) recentFiles.add(documentManager.getCurrent());
         });
     });
 }());

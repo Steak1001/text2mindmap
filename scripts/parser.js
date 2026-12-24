@@ -1,5 +1,5 @@
 // Parse indented text into a tree while retaining source positions for editor navigation.
-window.mindmapParser = {
+const mindmapParser = {
 	parse(source) {
 		const lines = String(source || '').replace(/\r\n?/g, '\n').split('\n');
 		const roots = [];
@@ -18,6 +18,7 @@ window.mindmapParser = {
 			const linkMatch = raw.match(/^\(([^)]+)\)\s*(.*)$/);
 			const node = {
 				label: linkMatch ? linkMatch[2] : raw,
+				sourceLine: line,
 				linkLabel: linkMatch ? linkMatch[1] : '',
 				lineIndex,
 				sourceStart: lineStarts[lineIndex],
@@ -63,3 +64,6 @@ window.mindmapParser = {
 		return { root, nodes, lines };
 	}
 };
+
+if (typeof module !== 'undefined' && module.exports) module.exports = mindmapParser;
+if (typeof window !== 'undefined') window.mindmapParser = mindmapParser;

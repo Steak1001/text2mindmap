@@ -9,6 +9,8 @@
 	}
 
 	function getThemedCanvas(source) {
+		const fullMap = window.mindmap && mindmap.createExportCanvas();
+		if (fullMap) return fullMap;
 		const output = document.createElement('canvas');
 		output.width = source.width;
 		output.height = source.height;
@@ -23,7 +25,7 @@
 	const canvasExport = {
 		getThemedCanvas,
 		copyToClipboard() {
-			const canvas = getCanvasElement();
+			const canvas = window.mindmap && mindmap.createExportCanvas();
 			if (!canvas) {
 				alert('Canvas not found. Please render a mindmap first.');
 				return;
@@ -53,7 +55,7 @@
 		},
 
 		exportPNG() {
-			const canvas = getCanvasElement();
+			const canvas = window.mindmap && mindmap.createExportCanvas();
 			if (!canvas) {
 				alert('Canvas not found. Please render a mindmap first.');
 				return;
@@ -63,7 +65,7 @@
 		},
 
 		exportJPG(quality = 0.9) {
-			const canvas = getCanvasElement();
+			const canvas = window.mindmap && mindmap.createExportCanvas();
 			if (!canvas) {
 				alert('Canvas not found. Please render a mindmap first.');
 				return;

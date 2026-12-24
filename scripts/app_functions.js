@@ -3,12 +3,11 @@ appFunctions = (function() {
 	return {
 		fileNew() {
 			if (!unsavedChanges.confirmContinue()) { return; }
-			$("#textArea").val(settings.getDefaultValue("documentContent"));
-			mindmap.render();
-			documentTitle.setTitle(settings.getDefaultValue("documentTitle"));
-			unsavedChanges.setHasChanges(false);
-			settings.setSetting("documentContent", settings.getDefaultValue("documentContent"));
-			settings.setSetting("documentTitle", settings.getDefaultValue("documentTitle"));
+			documentManager.loadDocument(documentManager.create(
+				settings.getDefaultValue("documentTitle"),
+				settings.getDefaultValue("documentContent")
+			));
+			if (window.recentFiles) recentFiles.add(documentManager.getCurrent());
 		},
 		fileOpen() {
 			if (!unsavedChanges.confirmContinue()) { return; }
@@ -19,8 +18,9 @@ appFunctions = (function() {
 			const title = documentTitle.getTitle();
 			fileExport.saveFile(content, title, ".txt");
 			unsavedChanges.setHasChanges(false);
-			settings.setSetting("documentTitle", title);
-			settings.setSetting("documentContent", content);
+			documentManager.updateTitle(title);
+			documentManager.updateText(content);
+			if (window.recentFiles) recentFiles.add(documentManager.getCurrent());
 		},
 		fileRename() {
 			documentTitle.focus();

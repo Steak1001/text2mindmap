@@ -61,7 +61,8 @@ documentTitle = (function() {
 		oldTitle = title;
 		mirrorWidth($input, $mirror);
 		if (changed) unsavedChanges.setHasChanges(true);
-		settings.setSetting("documentTitle", title);
+		if (window.documentManager) documentManager.updateTitle(title);
+		else settings.setSetting("documentTitle", title);
 	}
 
 	// Shift focus to the title input.
